@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dailyWins-service/internal/conf"
 )
 
 type Options struct {
@@ -17,7 +19,7 @@ type Options struct {
 	RegistrationEnabled bool
 }
 
-func NewOptions() (*Options, error) {
+func NewOptions(cfg *conf.Auth) (*Options, error) {
 	secret := os.Getenv("AUTH_SECRET")
 	if len(secret) < 32 || strings.Contains(strings.ToUpper(secret), "CHANGE_ME") {
 		return nil, fmt.Errorf("AUTH_SECRET 必须为至少 32 字节的随机密钥")
@@ -50,13 +52,5 @@ func NewOptions() (*Options, error) {
 		}
 		origins = append(origins, o)
 	}
-	registrationEnabled := false
-	if raw := os.Getenv("REGISTRATION_ENABLED"); raw != "" {
-		var err error
-		registrationEnabled, err = strconv.ParseBool(raw)
-		if err != nil {
-			return nil, fmt.Errorf("REGISTRATION_ENABLED 必须为 true 或 false")
-		}
-	}
-	return &Options{Secret: secret, TTL: ttl, Secure: secure, Origins: origins, RegistrationEnabled: registrationEnabled}, nil
+	return &Options{Secret: secret, TTL: ttl, Secure: secure, Origins: origins, RegistrationEnabled: cfg.GetRegistrationEnabled()}, nil
 }

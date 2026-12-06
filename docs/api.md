@@ -5,7 +5,7 @@
 ## 认证与请求保护
 
 - 所有 POST：`Content-Type: application/json`、`X-Daily-Wins: 1`，参数在 JSON body，不允许 POST query 参数。body 最大 64 KiB，拒绝未知字段及非法 JSON 类型。
-- `GET /v1/public/auth/registrationStatus` 返回 `data.enabled`。`REGISTRATION_ENABLED` 默认关闭。
+- `GET /v1/public/auth/registrationStatus` 返回 `data.enabled`。后端 YAML 的 `auth.registration_enabled` 控制注册，生产配置已开启，基础配置默认关闭。
 - `POST /v1/public/auth/register` 接收 `username` 和 `password`。用户名去首尾空白后须为 1–64 字，密码至少 6 个字符且最多 72 字节，以 bcrypt 保存。成功返回 `data.account={id,username}`，随后走登录接口。关闭时返回 403，重名返回 409。注册单独按 TCP 来源地址限流，每 15 分钟最多 5 次（含成功），超限返回 429。同一反向代理后的访客共用该来源的注册额度。
 - 浏览器登录：`POST /v1/public/auth/login`，`{"username":"你的账号","password":"你的密码"}`。返回 account、expiresAt；token 为空字符串。凭证写入 `daily_wins_session` Cookie：HttpOnly、SameSite=Lax、Path=/，生产 Secure。
 - App 登录：同一路由，显式增加 `"bearer":true`，返回非空 token；后续使用 `Authorization: Bearer <token>`。App 应使用系统安全凭证存储。

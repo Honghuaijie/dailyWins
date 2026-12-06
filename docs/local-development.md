@@ -46,7 +46,6 @@ if (!(Test-Path ./configs/.env)) { Copy-Item ./configs/.env.example ./configs/.e
 | AUTH_SECRET | 至少 32 字节的随机密钥，无默认值；占位值拒绝启动 |
 | AUTH_TTL_HOURS | 默认 168，范围 1–720 |
 | COOKIE_SECURE | 程序默认 true；本地 HTTP 显式设 false，生产 HTTPS 为 true |
-| REGISTRATION_ENABLED | 默认 false；设为 true 并重启后端后开放用户名和密码注册 |
 | ALLOWED_ORIGINS | 默认空，同源代理无需填写；跨域才设明确来源列表 |
 
 可在 PowerShell 临时生成密钥而不写入历史中的明文常量：
@@ -70,7 +69,9 @@ $env:GRPC_ADDR = '127.0.0.1:11006'
 go run ./cmd/dailyWins-service -conf ./configs -env local -command migrate .\scripts\init-account.ps1
 ```
 
-迁移实现是 `internal/data/migrate.go`，正常启动也会调用。升级时会将旧 `dw_accounts.id` 改为自增，保留原有账号 ID、会话和任务。迁移可重复执行，升级前可先备份线上库，再通过 `-command migrate` 单独执行。先部署新版后端，再部署新版前端。验证旧账号后，设置 `REGISTRATION_ENABLED=true` 并重启后端开放注册。
+迁移实现是 `internal/data/migrate.go`，正常启动也会调用。升级时会将旧 `dw_accounts.id` 改为自增，保留原有账号 ID、会话和任务。迁移可重复执行，升级前可先备份线上库，再通过 `-command migrate` 单独执行。先部署新版后端，再部署新版前端。
+
+公开注册使用 YAML 配置项 `auth.registration_enabled`。基础配置为 `false`，生产配置 `config-prod.yaml` 为 `true`，后端以 `-env prod` 启动时开放注册。修改 YAML 后重启后端使配置生效。
 
 初始化脚本交互读取账号与隐藏密码，临时传入 INIT_USERNAME/INIT_PASSWORD，结束后清理进程环境变量。密码至少 **6 个字符**，且最多 **72 字节**（中文占多个字节），仅保存 bcrypt cost=12 哈希。初始化命令用于创建 ID=1 的首个账号，重复执行会失败。公开注册时由 MySQL 为新账号分配 ID。也可由安全的进程环境注入 INIT_USERNAME/INIT_PASSWORD 后运行 `-command init-account`。
 

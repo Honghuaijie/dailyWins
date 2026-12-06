@@ -90,7 +90,7 @@ func main() {
 	}
 
 	appLogger := logger.NewLogger(Name, bc.Logging)
-	app, cleanup, err := wireApp(bc.Server, bc.Data, appLogger)
+	app, cleanup, err := wireApp(bc.Server, bc.Data, bc.Auth, appLogger)
 	if err != nil {
 		log.Fatalf("failed to init app: %v", err)
 	}

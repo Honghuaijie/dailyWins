@@ -3,10 +3,45 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"dailyWins-service/internal/auth"
 	"dailyWins-service/internal/conf"
 )
+
+func TestRegistrationSettingByEnvironment(t *testing.T) {
+	t.Setenv("AUTH_SECRET", strings.Repeat("x", 32))
+	t.Setenv("AUTH_TTL_HOURS", "")
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("ALLOWED_ORIGINS", "")
+	for _, tt := range []struct {
+		env     string
+		enabled bool
+	}{
+		{env: "local", enabled: false},
+		{env: "prod", enabled: true},
+	} {
+		t.Run(tt.env, func(t *testing.T) {
+			cfg, err := loadConfig("../../configs", tt.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cfg.Close()
+			var bootstrap conf.Bootstrap
+			if err := cfg.Scan(&bootstrap); err != nil {
+				t.Fatal(err)
+			}
+			options, err := auth.NewOptions(bootstrap.Auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if options.RegistrationEnabled != tt.enabled {
+				t.Fatalf("registration enabled = %v, want %v", options.RegistrationEnabled, tt.enabled)
+			}
+		})
+	}
+}
 
 func TestLoadConfigResolvesProcessEnvironment(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "from-process")
