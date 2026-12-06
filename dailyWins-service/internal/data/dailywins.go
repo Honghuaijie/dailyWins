@@ -3,17 +3,21 @@ package data
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math"
 	"time"
 
 	"dailyWins-service/internal/biz"
 	e "dailyWins-service/internal/errors"
 	"github.com/go-kratos/kratos/v2/log"
+	driver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // 独立业务表不会修改模板 users 数据，迁移只增加本版所需表与索引。
 type Account struct {
-	ID           uint64 `gorm:"primaryKey;autoIncrement:false"`
+	ID           uint64 `gorm:"primaryKey;autoIncrement"`
 	Username     string `gorm:"size:64;uniqueIndex;not null"`
 	PasswordHash string `gorm:"size:128;not null"`
 	CreatedAt    time.Time
@@ -139,6 +143,28 @@ func (r *dailyRepo) SaveOperation(ctx context.Context, u int32, id string, op *b
 	}
 	return r.dbError(r.data.DB(ctx).WithContext(ctx).Create(&TaskRequest{UserID: uint64(u), RequestID: id, Fingerprint: op.Fingerprint, Result: string(raw)}).Error)
 }
+func (r *dailyRepo) CreateAccount(ctx context.Context, username, hash string) (*biz.Account, error) {
+	a := Account{Username: username, PasswordHash: hash}
+	err := r.data.DB(ctx).WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&a).Error; err != nil {
+			return err
+		}
+		// 账号 ID 必须能在现有会话与 API 的 int32 字段中无损传递。
+		if a.ID == 0 || a.ID > math.MaxInt32 {
+			return e.E(e.ErrDBOperation)
+		}
+		return nil
+	})
+	var duplicate *driver.MySQLError
+	if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+		return nil, e.EWithMessage(e.ErrDuplicate, "用户名已被使用")
+	}
+	if err != nil {
+		return nil, r.dbError(err)
+	}
+	return accountDomain(a, nil)
+}
+
 func (r *dailyRepo) FindAccount(ctx context.Context, name string) (*biz.Account, error) {
 	var a Account
 	err := r.data.DB(ctx).WithContext(ctx).Where("username = ?", name).First(&a).Error

@@ -11,7 +11,7 @@ func TestBrowserHarness(t *testing.T) {
 	if os.Getenv("DAILYWINS_BROWSER_TEST") != "1" {
 		t.Skip("仅显式开启浏览器联调夹具")
 	}
-	server, _ := newDailyServer(t)
+	server, _ := newDailyServerWithRegistration(t, os.Getenv("DAILYWINS_BROWSER_REGISTRATION") == "1", os.Getenv("DAILYWINS_BROWSER_ORIGIN"))
 	if err := os.WriteFile("../../../.cache/browser-api-url.txt", []byte(server.URL), 0600); err != nil {
 		t.Fatal(err)
 	}

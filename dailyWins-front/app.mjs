@@ -8,12 +8,40 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const KEY='daily-wins:v1';
 let now=new Date(),today=dateKey(now),selected=today,year=now.getFullYear(),month=now.getMonth(),tasks=[];
 let editId=null,movingId=null,adding=false,drafts={},saveTimer,toastTimer,undo=null,celebrate=false;
-let signedIn=false,loadedRanges=[],loadSequence=0;
-const sync=new TaskSync(taskAPI,()=>{if(signedIn)updateSaveState();});
+let signedIn=false,loadedRanges=[],loadSequence=0,sync=null,accountId=null;
+const workspaces=new Map();
 $('#brand-icon').innerHTML=icon('sun');$('#prev').innerHTML=icon('left');$('#next').innerHTML=icon('right');$('#privacy').innerHTML=icon('lock')+'记录仅属于你的账号 · 云端保存';
+
+// 登录过期后仍保留草稿，但只有回到原账号才会继续发送待保存请求。
+function selectAccount(nextId){
+ if(accountId===nextId)return;
+ clearTimeout(saveTimer);
+ clearTimeout(toastTimer);
+ $('#toast').classList.remove('visible');
+ editId=movingId=undo=null;
+ celebrate=false;
+ accountId=nextId;
+ let workspace=workspaces.get(nextId);
+ if(nextId!==null&&!workspace){
+  const queue=new TaskSync((action,payload)=>taskAPI(action,payload,nextId),()=>{
+   if(signedIn&&sync===queue)updateSaveState();
+  });
+  workspace={queue,drafts:{},ranges:[]};
+  workspaces.set(nextId,workspace);
+ }
+ sync=workspace?.queue??null;
+ tasks=sync?.tasks??[];
+ drafts=workspace?.drafts??{};
+ loadedRanges=workspace?.ranges??[];
+ now=new Date();
+ today=selected=dateKey(now);
+ year=now.getFullYear();
+ month=now.getMonth();
+ adding=!!drafts[selected];
+}
 function status(text,error=false){$('#save-state').textContent=text;$('#save-state').classList.toggle('error',error);$('#retry').hidden=!error;}
 function updateSaveState(){
- if(sync.error){status(sync.error.message,true);if(sync.error.status===401)showLogin('登录已过期，重新登录后可继续保存；当前输入仍保留。');}
+ if(sync.error){status(sync.error.message,true);if(sync.error.status===401)showLogin('请登录原账号继续保存，当前输入已保留。');}
  else if(sync.running||sync.dirty)status('正在保存…');else status('✓ 已保存到云端');
  $('#recover').hidden=sync.error?.status!==409;
 }
@@ -21,26 +49,146 @@ function validateLocal(){return tasks.every(t=>t.name.trim()&&[...t.name].length
 async function persist(){clearTimeout(saveTimer);saveTimer=null;if(!signedIn)return;if(!validateLocal()){status('名称须为 1–200 字，备注最多 4000 字；输入已保留',true);return;}sync.setTasks(tasks);await sync.flush();}
 function save(){sync.setTasks(tasks);status('正在保存…');clearTimeout(saveTimer);saveTimer=setTimeout(persist,450);}
 $('#retry').onclick=persist;
-window.addEventListener('beforeunload',e=>{if(sync.dirty||Object.keys(drafts).length){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if([...workspaces.values()].some(workspace=>workspace.queue.dirty||Object.keys(workspace.drafts).length)){e.preventDefault();e.returnValue='';}});
 function downloadJSON(content,name){const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('#recover').onclick=()=>{downloadJSON(JSON.stringify({tasks,drafts,pending:sync.pending},null,2),'daily-wins-unsaved.json');location.reload();};
-try{const legacy=localStorage.getItem(KEY);if(legacy){$('#legacy-notice').hidden=false;$('#download-legacy').onclick=()=>downloadJSON(legacy,'daily-wins-browser-backup.json');}}catch{$('#legacy-notice').hidden=false;$('#legacy-message').textContent='浏览器旧记录目前无法读取，未修改任何旧记录。';}
-function showLogin(message=''){signedIn=false;$('#login').hidden=false;$('#main').hidden=true;$('#logout').hidden=true;$('#login-error').textContent=message;}
+function showLegacyBackup(){
+ const notice=$('#legacy-notice'),download=$('#download-legacy');
+ notice.hidden=true;
+ download.onclick=null;
+ // 旧记录没有账号标签，只能由升级前的固定账号下载。
+ if(accountId!==1)return;
+ try{
+  const legacy=localStorage.getItem(KEY);
+  if(!legacy)return;
+  notice.hidden=false;
+  download.hidden=false;
+  download.onclick=()=>{if(signedIn&&accountId===1)downloadJSON(legacy,'daily-wins-browser-backup.json');};
+ }catch{
+  notice.hidden=false;
+  download.hidden=true;
+  $('#legacy-message').textContent='浏览器旧记录目前无法读取，未修改任何旧记录。';
+ }
+}
+function showLogin(message=''){
+ ++loadSequence;
+ signedIn=false;
+ $('#login').hidden=false;
+ $('#login-card').hidden=false;
+ $('#register-card').hidden=true;
+ $('#main').hidden=true;
+ $('#logout').hidden=true;
+ $('#login-feedback').hidden=true;
+ $('#login-error').textContent=message;
+ $('#register-entry').hidden=true;
+ api('/v1/public/auth/registrationStatus').then(({enabled})=>{
+  $('#register-entry').hidden=enabled!==true;
+ }).catch(()=>{});
+}
+
+$('#open-register').onclick=()=>{
+ if($('#login-submit').disabled)return;
+ $('#register-form').reset();
+ $('#register-error').textContent='';
+ $('#register-username').value=$('#username').value;
+ $('#login-card').hidden=true;
+ $('#register-card').hidden=false;
+ $('#register-username').focus();
+};
+$('#close-register').onclick=()=>{
+ $('#register-form').reset();
+ $('#register-card').hidden=true;
+ $('#login-card').hidden=false;
+ $('#open-register').focus();
+};
+$('#register-form').onsubmit=async event=>{
+ event.preventDefault();
+ const username=$('#register-username').value.trim();
+ const password=$('#register-password').value;
+ const errorText=$('#register-error');
+ if(!username||[...username].length>64){
+  errorText.textContent='用户名须为 1–64 字。';
+  $('#register-username').focus();
+  return;
+ }
+ if(password!==$('#register-confirm').value){
+  errorText.textContent='两次输入的密码不一致。';
+  $('#register-confirm').focus();
+  return;
+ }
+ if([...password].length<6||new TextEncoder().encode(password).length>72){
+  errorText.textContent='密码至少 6 个字符，且不超过 72 字节。';
+  $('#register-password').focus();
+  return;
+ }
+ const submit=$('#register-submit'),back=$('#close-register');
+ submit.disabled=back.disabled=true;
+ submit.textContent='注册中…';
+ errorText.textContent='';
+ try{
+  const {account}=await api('/v1/public/auth/register',{username,password});
+  $('#register-form').reset();
+  $('#register-card').hidden=true;
+  $('#login-card').hidden=false;
+  $('#login-error').textContent='';
+  $('#login-feedback').textContent='账号已创建，请登录。';
+  $('#login-feedback').hidden=false;
+  $('#username').value=account.username;
+  $('#password').value='';
+  $('#password').focus();
+ }catch(error){
+  errorText.textContent=error.message;
+ }finally{
+  submit.disabled=back.disabled=false;
+  submit.textContent='注册';
+ }
+};
+
 async function loadMonth(){
  const seq=++loadSequence,days=monthDays(year,month),from=dateKey(days[0]),to=dateKey(days.at(-1));
  $('#load-banner').hidden=false;$('#load-message').textContent='正在读取这个月的记录…';$('#reload-month').hidden=true;
- try{let merged=false;while(!merged){const revision=sync.revision;const result=await api('/v1/user/tasks/list?'+new URLSearchParams({from,to}));if(seq!==loadSequence||!signedIn)return;merged=sync.merge(result.items||[],from,to,revision);}tasks=sync.tasks;loadedRanges.push({from,to});$('#load-banner').hidden=true;render();}
+ try{let merged=false;while(!merged){const revision=sync.revision;const result=await api('/v1/user/tasks/list?'+new URLSearchParams({from,to}),undefined,accountId);if(seq!==loadSequence||!signedIn)return;merged=sync.merge(result.items||[],from,to,revision);}tasks=sync.tasks;loadedRanges.push({from,to});$('#load-banner').hidden=true;render();}
  catch(error){if(seq!==loadSequence)return;$('#load-message').textContent=error.message;$('#reload-month').hidden=false;if(error.status===401)showLogin('请先登录，当前输入仍保留。');}
 }
 $('#reload-month').onclick=loadMonth;
-async function enter(){sync.error=null;signedIn=true;$('#login').hidden=true;$('#main').hidden=false;$('#logout').hidden=false;render();await loadMonth();if(sync.dirty)await persist();else updateSaveState();}
-$('#login-form').onsubmit=async e=>{e.preventDefault();const button=$('#login-submit');button.disabled=true;$('#login-error').textContent='';try{await api('/v1/public/auth/login',{username:$('#username').value,password:$('#password').value});$('#password').value='';await enter();}catch(error){$('#login-error').textContent=error.message;}finally{button.disabled=false;}};
+async function enter(account){
+ selectAccount(account.id);
+ sync.error=null;
+ signedIn=true;
+ $('#login').hidden=true;
+ $('#main').hidden=false;
+ $('#logout').hidden=false;
+ showLegacyBackup();
+ render();
+ const queue=sync;
+ await loadMonth();
+ if(!signedIn||queue!==sync)return;
+ if(sync.dirty)await persist();else updateSaveState();
+}
+$('#login-form').onsubmit=async e=>{e.preventDefault();const button=$('#login-submit');button.disabled=true;$('#login-error').textContent='';$('#login-feedback').hidden=true;try{const {account}=await api('/v1/public/auth/login',{username:$('#username').value.trim(),password:$('#password').value});$('#password').value='';await enter(account);}catch(error){$('#login-error').textContent=error.message;}finally{button.disabled=false;}};
 $('#logout').onclick=async()=>{
- if(sync.dirty){await persist();if(sync.dirty){toast('仍有未保存内容，请先重试保存或导出草稿。');return;}}
- if(Object.keys(drafts).length){toast('还有未添加的草稿，请先添加或取消后再退出。');return;}
- try{await api('/v1/user/auth/logout',{});tasks=[];sync.tasks=[];sync.saved.clear();sync.pending=null;loadedRanges=[];undo=null;clearTimeout(toastTimer);$('#toast').classList.remove('visible');showLogin();}catch(error){toast(error.message);}
+ const button=$('#logout'),main=$('#main'),id=accountId,queue=sync;
+ button.disabled=true;
+ main.inert=true;
+ try{
+  if(queue.dirty){
+   await persist();
+   if(!signedIn||sync!==queue)return;
+   if(queue.dirty){toast('仍有未保存内容，请先重试保存或导出草稿。');return;}
+  }
+  if(Object.keys(drafts).length){toast('还有未添加的草稿，请先添加或取消后再退出。');return;}
+  await api('/v1/user/auth/logout',{},id);
+  workspaces.delete(id);
+  selectAccount(null);
+  showLogin();
+ }catch(error){
+  if(error.status===401)showLogin(error.message);else toast(error.message);
+ }finally{
+  button.disabled=false;
+  main.inert=false;
+ }
 };
-async function boot(){try{await api('/v1/user/auth/me');await enter();}catch(error){showLogin(error.status===401?'':error.message);}}
+async function boot(){try{const {account}=await api('/v1/user/auth/me');await enter(account);}catch(error){showLogin(error.status===401?'':error.message);}}
 function toast(text,canUndo=false){clearTimeout(toastTimer);$('#toast').innerHTML=`<span>${esc(text)}</span>${canUndo?'<button id="undo">撤销</button>':''}`;$('#toast').classList.add('visible');if(canUndo)$('#undo').onclick=()=>{if(undo){tasks.splice(Math.min(undo.index,tasks.length),0,undo.task);undo=null;save();render();}$('#toast').classList.remove('visible');};toastTimer=setTimeout(()=>$('#toast').classList.remove('visible'),5000);}
 function renderCalendar(){
  $('#month-label').textContent=`${year} 年 ${month+1} 月`;

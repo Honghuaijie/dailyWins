@@ -2,6 +2,8 @@
 
 原生 JavaScript 月历和详情面板，已连接 Go 后端：登录、任务持久化、自动保存、失败重试、删除撤销和未完成任务移动。
 
+后端设置 `REGISTRATION_ENABLED=true` 时，登录页显示「创建账号」。注册后使用新账号登录。待保存修改和草稿按账号隔离。
+
 ```powershell
 $env:API_TARGET = 'http://127.0.0.1:10006'
 npm start

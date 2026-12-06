@@ -2,9 +2,22 @@
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f8f2"><title>Daily Wins · 每一小步，都算数</title><link rel="stylesheet" href="/styles.css"></head>
 <body>
 <header class="topbar"><a class="brand" href="/" aria-label="Daily Wins 首页"><span class="brand-icon" id="brand-icon"></span><span>daily wins<span class="brand-dot">.</span></span></a><div class="top-caption">把平凡的一天，过成自己的小胜利</div><span class="local-badge"><span></span> 我的日常 · 云端版</span><button id="logout" class="small-button" hidden>退出登录</button></header>
-<section id="login" class="login-shell" aria-label="账号登录">
- <div class="login-card"><div class="eyebrow">YOUR LITTLE WINS, TOGETHER</div><div class="login-flower" aria-hidden="true">✧</div><h1>欢迎回到你的小日常<span class="heading-dot">。</span></h1><p>登录后，继续收集每一个值得记下的瞬间。</p>
- <form id="login-form"><label class="field">个人账号<input id="username" name="username" autocomplete="username" maxlength="64" required></label><label class="field">密码<input id="password" name="password" type="password" autocomplete="current-password" required></label><p id="login-error" class="form-error" role="alert"></p><button id="login-submit" class="primary" type="submit">进入我的 Daily Wins</button></form><p class="login-hint">仅限个人账号 · 不开放注册</p></div>
+<section id="login" class="login-shell" aria-label="账号">
+ <div id="login-card" class="login-card"><div class="eyebrow">YOUR LITTLE WINS, TOGETHER</div><div class="login-flower" aria-hidden="true">✧</div><h1>欢迎回到你的小日常<span class="heading-dot">。</span></h1><p>登录后，继续收集每一个值得记下的瞬间。</p>
+ <form id="login-form"><label class="field">个人账号<input id="username" name="username" autocomplete="username" required></label><label class="field">密码<input id="password" name="password" type="password" autocomplete="current-password" required></label><p id="login-feedback" role="status" hidden></p><p id="login-error" class="form-error" role="alert"></p><button id="login-submit" class="primary" type="submit">进入我的 Daily Wins</button></form>
+ <p id="register-entry" class="login-hint" hidden><button id="open-register" class="auth-switch" type="button">创建账号</button></p></div>
+ <div id="register-card" class="login-card" hidden>
+  <h1>创建账号<span class="heading-dot">。</span></h1>
+  <form id="register-form">
+   <label class="field">用户名<input id="register-username" name="username" autocomplete="username" required></label>
+   <label class="field">密码<input id="register-password" name="password" type="password" autocomplete="new-password" aria-describedby="register-password-hint" required></label>
+   <p id="register-password-hint" class="password-hint">至少 6 个字符，最多 72 字节。</p>
+   <label class="field">确认密码<input id="register-confirm" name="confirm-password" type="password" autocomplete="new-password" required></label>
+   <p id="register-error" class="form-error" role="alert"></p>
+   <button id="register-submit" class="primary" type="submit">注册</button>
+  </form>
+  <p class="login-hint"><button id="close-register" class="auth-switch" type="button">返回登录</button></p>
+ </div>
 </section>
 <main id="main" hidden>
  <div id="legacy-notice" class="notice" hidden><span id="legacy-message">发现这个浏览器的旧记录：已原样保留，尚未上传；下方只展示云端记录。可先下载备份，暂不提供自动合并。</span><button id="download-legacy" class="small-button">下载旧记录备份</button></div>

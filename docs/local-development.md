@@ -46,6 +46,7 @@ if (!(Test-Path ./configs/.env)) { Copy-Item ./configs/.env.example ./configs/.e
 | AUTH_SECRET | 至少 32 字节的随机密钥，无默认值；占位值拒绝启动 |
 | AUTH_TTL_HOURS | 默认 168，范围 1–720 |
 | COOKIE_SECURE | 程序默认 true；本地 HTTP 显式设 false，生产 HTTPS 为 true |
+| REGISTRATION_ENABLED | 默认 false；设为 true 并重启后端后开放用户名和密码注册 |
 | ALLOWED_ORIGINS | 默认空，同源代理无需填写；跨域才设明确来源列表 |
 
 可在 PowerShell 临时生成密钥而不写入历史中的明文常量：
@@ -69,9 +70,9 @@ $env:GRPC_ADDR = '127.0.0.1:11006'
 go run ./cmd/dailyWins-service -conf ./configs -env local -command migrate .\scripts\init-account.ps1
 ```
 
-迁移实现是 `internal/data/migrate.go`，沿用 GORM AutoMigrate，正常启动也会调用；可重复执行，不删表、不删历史数据。新增 dw_accounts、dw_sessions、dw_tasks、dw_task_requests；模板 users 表仍保留。新任务日期用 CHAR(10)，时间戳独立存储；基础数据库配置为 UTC。
+迁移实现是 `internal/data/migrate.go`，正常启动也会调用。升级时会将旧 `dw_accounts.id` 改为自增，保留原有账号 ID、会话和任务。迁移可重复执行，升级前可先备份线上库，再通过 `-command migrate` 单独执行。先部署新版后端，再部署新版前端。验证旧账号后，设置 `REGISTRATION_ENABLED=true` 并重启后端开放注册。
 
-初始化脚本交互读取账号与隐藏密码，临时传入 INIT_USERNAME/INIT_PASSWORD，结束后清理进程环境变量。密码至少 **6 个字符**，且最多 **72 字节**（中文占多个字节），仅保存 bcrypt cost=12 哈希。固定账号 ID=1，重复初始化直接失败，不覆盖现有账号或密码。也可由安全的进程环境注入 INIT_USERNAME/INIT_PASSWORD 后运行 `-command init-account`。没有注册接口或默认账号密码。
+初始化脚本交互读取账号与隐藏密码，临时传入 INIT_USERNAME/INIT_PASSWORD，结束后清理进程环境变量。密码至少 **6 个字符**，且最多 **72 字节**（中文占多个字节），仅保存 bcrypt cost=12 哈希。初始化命令用于创建 ID=1 的首个账号，重复执行会失败。公开注册时由 MySQL 为新账号分配 ID。也可由安全的进程环境注入 INIT_USERNAME/INIT_PASSWORD 后运行 `-command init-account`。
 
 ## 4. 启动前后端
 
@@ -96,9 +97,9 @@ npm start
 
 ## 5. 旧数据与保存行为
 
-正式页面不会生成示例任务。浏览器存在 `daily-wins:v1` 时，显示保留提示与下载备份按钮；不清除、不上传、不自动合并。下方月历只显示云端记录。需要转移的旧任务可参考备份手动补录；V1 不提供批量导入。
+正式页面不会生成示例任务。浏览器存在 `daily-wins:v1` 时，旧记录保留在该浏览器，原单人账号（ID=1）登录后可下载备份。月历显示各账号的云端记录，需要转移的旧任务可参考备份手动补录。
 
-新增点击添加建立任务，编辑已有任务 450ms 后自动保存。页面上的即时勾选/达成反馈为本地预览，是否持久化以保存状态为准。网络失败保留当前会话内任务与草稿并支持重试；切换日期不丢输入。关闭/刷新有未保存输入时会提示。草稿只在内存，不承诺浏览器崩溃恢复。版本冲突保留输入，导出备份后重新加载核对，不自动覆盖其他设备的新版本。
+新增点击添加建立任务，编辑已有任务 450ms 后自动保存。页面上的即时勾选/达成反馈为本地预览，是否持久化以保存状态为准。网络失败保留当前页面内的任务与草稿并支持重试。草稿和待保存操作按账号隔离，回到原账号后可以继续保存。关闭/刷新有未保存输入时会提示。版本冲突保留输入，导出备份后重新加载核对，不自动覆盖其他设备的新版本。
 
 ## 6. 验证
 
@@ -126,6 +127,8 @@ go test ./internal/data -run TestMySQLPersistence -v -count=1
 ```powershell
 # 后端目录；夹具最多运行20分钟，结束用 Ctrl+C
 $env:DAILYWINS_BROWSER_TEST = '1'
+$env:DAILYWINS_BROWSER_ORIGIN = 'http://localhost:5173'
+$env:DAILYWINS_BROWSER_REGISTRATION = '1' # 同时验证公开注册时设置
 go test ./internal/server -run '^TestBrowserHarness$' -count=1 -timeout=25m -v
 # 新终端，前端目录
 $env:API_TARGET = Get-Content ../.cache/browser-api-url.txt
@@ -133,6 +136,7 @@ npm start
 # 再开终端，前端目录（安装/配置 Playwright + Edge）
 $env:E2E_USERNAME = 'owner'
 $env:E2E_PASSWORD = 'test-password-long' # 仅测试夹具内存账号，无正式权限
+$env:E2E_REGISTRATION = '1' # 与注册夹具开关配套使用
 node tests/browser.cjs
 ```
 

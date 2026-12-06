@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	v1 "dailyWins-service/api/all-pb-go/v1"
 	"dailyWins-service/internal/auth"
@@ -25,6 +26,7 @@ type Session struct {
 	ExpiresAt time.Time
 }
 type AccountRepo interface {
+	CreateAccount(context.Context, string, string) (*Account, error)
 	FindAccount(context.Context, string) (*Account, error)
 	GetAccount(context.Context, int32) (*Account, error)
 	CreateSession(context.Context, *Session) error
@@ -35,12 +37,16 @@ type attempt struct {
 	count int
 	until time.Time
 }
+type attemptLimiter struct {
+	mu       sync.Mutex
+	attempts map[string]attempt
+}
 type AccountUsecase struct {
-	repo      AccountRepo
-	options   *auth.Options
-	mu        sync.Mutex
-	attempts  map[string]attempt
-	dummyHash string
+	repo                 AccountRepo
+	options              *auth.Options
+	loginAttempts        attemptLimiter
+	registrationAttempts attemptLimiter
+	dummyHash            string
 }
 
 func NewAccountUsecase(repo AccountRepo, options *auth.Options) (*AccountUsecase, error) {
@@ -48,35 +54,60 @@ func NewAccountUsecase(repo AccountRepo, options *auth.Options) (*AccountUsecase
 	if err != nil {
 		return nil, err
 	}
-	return &AccountUsecase{repo: repo, options: options, attempts: map[string]attempt{}, dummyHash: dummy}, nil
+	return &AccountUsecase{repo: repo, options: options, dummyHash: dummy}, nil
 }
 
 // 以来源地址为限流键，未知账号也执行相同成本的哈希验证。单实例适用；多实例应增加网关限流。
-func (uc *AccountUsecase) allow(key string) bool {
-	uc.mu.Lock()
-	defer uc.mu.Unlock()
+func (l *attemptLimiter) allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.attempts == nil {
+		l.attempts = make(map[string]attempt)
+	}
 	now := time.Now()
-	for k, a := range uc.attempts {
+	for k, a := range l.attempts {
 		if now.After(a.until) {
-			delete(uc.attempts, k)
+			delete(l.attempts, k)
 		}
 	}
-	a := uc.attempts[key]
+	a := l.attempts[key]
 	if a.count >= 5 {
 		return false
 	}
 	if a.count == 0 {
-		if len(uc.attempts) >= 10000 {
+		if len(l.attempts) >= 10000 {
 			return false
 		}
 		a.until = now.Add(15 * time.Minute)
 	}
 	a.count++
-	uc.attempts[key] = a
+	l.attempts[key] = a
 	return true
 }
+
+func (uc *AccountUsecase) Register(ctx context.Context, username, password, source string) (*Account, error) {
+	if !uc.options.RegistrationEnabled {
+		return nil, e.EWithMessage(e.ErrForbidden, "暂未开放注册")
+	}
+	if !uc.registrationAttempts.allow(source) {
+		return nil, e.EWithMessage(e.ErrTooManyRequests, "注册尝试过多，请稍后重试")
+	}
+	username = strings.TrimSpace(username)
+	if username == "" || utf8.RuneCountInString(username) > 64 {
+		return nil, e.EWithMessage(e.ErrInvalidParam, "用户名须为 1–64 字")
+	}
+	if err := auth.ValidatePassword(password); err != nil {
+		return nil, e.EWithMessage(e.ErrInvalidParam, err.Error())
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	return uc.repo.CreateAccount(ctx, username, hash)
+}
+
 func (uc *AccountUsecase) Login(ctx context.Context, username, password, source string) (*v1.LoginReply_Data, error) {
-	if !uc.allow(source) {
+	if !uc.loginAttempts.allow(source) {
 		return nil, e.EWithMessage(e.ErrTooManyRequests, "登录尝试过多，请 15 分钟后重试")
 	}
 	account, err := uc.repo.FindAccount(ctx, username)
@@ -104,9 +135,9 @@ func (uc *AccountUsecase) Login(ctx context.Context, username, password, source 
 	if err := uc.repo.CreateSession(ctx, &Session{ID: sessionKey(sid), UserID: account.ID, ExpiresAt: expires}); err != nil {
 		return nil, err
 	}
-	uc.mu.Lock()
-	delete(uc.attempts, source)
-	uc.mu.Unlock()
+	uc.loginAttempts.mu.Lock()
+	delete(uc.loginAttempts.attempts, source)
+	uc.loginAttempts.mu.Unlock()
 	return &v1.LoginReply_Data{Account: &v1.AccountInfo{Id: account.ID, Username: account.Username}, Token: token, ExpiresAt: expires.Format(time.RFC3339)}, nil
 }
 func sessionKey(sid string) string { s := sha256.Sum256([]byte(sid)); return hex.EncodeToString(s[:]) }

@@ -56,7 +56,37 @@ if(!username||!password)throw Error('请为独立测试账号设置 E2E_USERNAME
  await page.waitForLoadState();await page.locator('#load-banner').waitFor({state:'hidden'});await page.getByRole('button',{name:'编辑：另一设备更新',exact:true}).waitFor();
  for(const [width,height] of [[1440,900],[1366,768],[1920,1080],[1024,768]]){await page.setViewportSize({width,height});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:`tests/results/cloud-${width}.png`,fullPage:true});}
  assert.equal(await page.evaluate(()=>localStorage.getItem('daily-wins:v1')),legacy);
- await page.locator('#logout').click();await page.locator('#login').waitFor({state:'visible'});const me=await page.request.get(url+'/v1/user/auth/me');assert.equal(me.status(),401);
+ const logoutPath='**/v1/user/auth/logout';
+ let allowLogout;
+ const resumeLogout=new Promise(resolve=>{allowLogout=resolve;});
+ await page.route(logoutPath,async route=>{await resumeLogout;await route.continue();});
+ try{
+  await page.locator('#logout').click();assert.equal(await page.locator('#main').evaluate(el=>el.inert),true);
+ }finally{allowLogout();}
+ await page.locator('#login').waitFor({state:'visible'});await page.unroute(logoutPath);const me=await page.request.get(url+'/v1/user/auth/me');assert.equal(me.status(),401);
+ if(process.env.E2E_REGISTRATION==='1'){
+  await login();await page.locator('#today').click();await page.locator('#load-banner').waitFor({state:'hidden'});
+  await page.request.post(url+'/v1/user/auth/logout',{headers:{'X-Daily-Wins':'1'},data:{}});
+  await page.locator('.add-button').click();await page.locator('#new-name').fill('仅原账号可保存的草稿');await page.locator('#new-form [type=submit]').click();
+  await page.locator('#login').waitFor({state:'visible'});await page.getByRole('button',{name:'创建账号',exact:true}).click({timeout:5000});
+  const visitor='🌱'.repeat(40)+require('node:crypto').randomUUID().slice(0,8);const visitorPassword='visitor-test-password';
+  await page.locator('#register-username').fill(visitor);await page.locator('#register-password').fill(visitorPassword);await page.locator('#register-confirm').fill('wrong-password');
+  await page.locator('#register-submit').click();assert.match(await page.locator('#register-error').innerText(),/不一致/);
+  await page.locator('#register-confirm').fill(visitorPassword);await page.locator('#register-submit').click();
+  await page.locator('#login-form').waitFor({state:'visible'});assert.equal(await page.locator('#username').inputValue(),visitor);
+  await page.locator('#username').fill('');await page.locator('#username').fill(visitor);assert.equal(await page.locator('#username').inputValue(),visitor);
+  assert.equal((await page.request.get(url+'/v1/user/auth/me')).status(),401);
+  await page.locator('#password').fill(visitorPassword);await page.locator('#login-submit').click();await page.locator('#main').waitFor({state:'visible'});await page.locator('#load-banner').waitFor({state:'hidden'});await saved();
+  assert.equal(await page.locator('.task').count(),0);assert.equal(await page.locator('#legacy-notice').isVisible(),false);await add('仅新账号可见');
+  const visitorTasks=await (await page.request.get(url+'/v1/user/tasks/list?from='+today+'&to='+today)).json();
+  assert.deepEqual(visitorTasks.data.items.map(task=>task.name),['仅新账号可见']);
+  await page.locator('#logout').click();await page.locator('#login-form').waitFor({state:'visible'});await login();await saved();
+  assert.equal(await page.locator('#legacy-notice').isVisible(),true);
+  const ownerTasks=await (await page.request.get(url+'/v1/user/tasks/list?from='+today+'&to='+today)).json();
+  assert.ok(ownerTasks.data.items.some(task=>task.name==='仅原账号可保存的草稿'));
+  assert.ok(ownerTasks.data.items.every(task=>task.name!=='仅新账号可见'));
+  console.log('PASS: public registration, mismatch validation, empty new account, and suspended saves stay with their original account');
+ }
  assert.deepEqual(errors,[]);console.log('PASS: login, cookie, legacy preservation, CRUD, completion, move identity, delete/undo, reload, drafts, network retry, empty-name protection, session expiry/relogin, month retry, name normalization, conflict/export, layouts, logout, no JS errors');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

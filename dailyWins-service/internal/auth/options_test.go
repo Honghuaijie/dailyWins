@@ -11,8 +11,9 @@ func TestAuthConfiguration(t *testing.T) {
 	t.Setenv("AUTH_TTL_HOURS", "")
 	t.Setenv("COOKIE_SECURE", "")
 	t.Setenv("ALLOWED_ORIGINS", "")
+	t.Setenv("REGISTRATION_ENABLED", "")
 	o, err := NewOptions()
-	if err != nil || !o.Secure || o.TTL != 168*time.Hour {
+	if err != nil || !o.Secure || o.TTL != 168*time.Hour || o.RegistrationEnabled {
 		t.Fatal("unsafe defaults", err)
 	}
 	for _, origin := range []string{"*", "https://*.example.com", "https://example.com/path", "https://user:pass@example.com"} {
@@ -22,6 +23,15 @@ func TestAuthConfiguration(t *testing.T) {
 		}
 	}
 	t.Setenv("ALLOWED_ORIGINS", "")
+	t.Setenv("REGISTRATION_ENABLED", "true")
+	if o, err := NewOptions(); err != nil || !o.RegistrationEnabled {
+		t.Fatal("registration switch did not enable registration", err)
+	}
+	t.Setenv("REGISTRATION_ENABLED", "invalid")
+	if _, err := NewOptions(); err == nil {
+		t.Fatal("invalid registration switch accepted")
+	}
+	t.Setenv("REGISTRATION_ENABLED", "")
 	t.Setenv("AUTH_SECRET", "CHANGE_ME_TO_A_RANDOM_SECRET_AT_LEAST_32_BYTES")
 	if _, err := NewOptions(); err == nil {
 		t.Fatal("placeholder secret accepted")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	nethttp "net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +18,7 @@ import (
 )
 
 const sessionCookie = "daily_wins_session"
+const ExpectedAccountHeader = "X-Daily-Wins-Account"
 
 type DailyWinsService struct {
 	v1.UnimplementedDailyWinsServer
@@ -55,12 +57,45 @@ func (s *DailyWinsService) requireUser(ctx context.Context) (*biz.Session, error
 	} else if c, err := h.Request().Cookie(sessionCookie); err == nil {
 		token = c.Value
 	}
-	return s.accounts.Authenticate(ctx, token)
+	session, err := s.accounts.Authenticate(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	// 多个浏览器标签共享 Cookie，拒绝另一账号切换登录后发送的旧请求。
+	if expected := h.Request().Header.Get(ExpectedAccountHeader); expected != "" && expected != strconv.FormatInt(int64(session.UserID), 10) {
+		return nil, e.EWithMessage(e.ErrUnauthorized, "登录账号已切换，请重新登录")
+	}
+	return session, nil
 }
 func (s *DailyWinsService) cookie(h *kh.Transport, token string, expires time.Time, maxAge int) {
 	c := &nethttp.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: s.options.Secure, SameSite: nethttp.SameSiteLaxMode, Expires: expires, MaxAge: maxAge}
 	h.ReplyHeader().Set("Set-Cookie", c.String())
 }
+
+func (s *DailyWinsService) RegistrationStatus(_ context.Context, _ *v1.RegistrationStatusRequest) (*v1.RegistrationStatusReply, error) {
+	return &v1.RegistrationStatusReply{Message: successMessage("RegistrationStatus"), Data: &v1.RegistrationStatusReply_Data{Enabled: s.options.RegistrationEnabled}}, nil
+}
+
+func (s *DailyWinsService) Register(ctx context.Context, r *v1.RegisterRequest) (*v1.RegisterReply, error) {
+	h, err := httpTransport(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.accounts.Register(ctx, r.GetUsername(), r.GetPassword(), clientAddress(h.Request()))
+	if err != nil {
+		return nil, err
+	}
+	return &v1.RegisterReply{Message: successMessage("Register"), Data: &v1.RegisterReply_Data{Account: &v1.AccountInfo{Id: a.ID, Username: a.Username}}}, nil
+}
+
+func clientAddress(r *nethttp.Request) string {
+	source, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return source
+}
+
 func (s *DailyWinsService) Login(ctx context.Context, r *v1.LoginRequest) (*v1.LoginReply, error) {
 	if r == nil || strings.TrimSpace(r.Username) == "" || utf8.RuneCountInString(r.Username) > 64 || len(r.Password) > 72 || r.Password == "" {
 		return nil, e.EWithMessage(e.ErrInvalidParam, "请输入有效账号和密码")
@@ -69,11 +104,7 @@ func (s *DailyWinsService) Login(ctx context.Context, r *v1.LoginRequest) (*v1.L
 	if err != nil {
 		return nil, err
 	}
-	source, _, err := net.SplitHostPort(h.Request().RemoteAddr)
-	if err != nil {
-		source = h.Request().RemoteAddr
-	}
-	d, err := s.accounts.Login(ctx, strings.TrimSpace(r.Username), r.Password, source)
+	d, err := s.accounts.Login(ctx, strings.TrimSpace(r.Username), r.Password, clientAddress(h.Request()))
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 
 	"dailyWins-service/internal/auth"
 	e "dailyWins-service/internal/errors"
+	"dailyWins-service/internal/service"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -66,7 +67,7 @@ func securityFilter(options *auth.Options) func(http.Handler) http.Handler {
 			}
 			if r.Method == http.MethodOptions {
 				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Daily-Wins")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Daily-Wins, "+service.ExpectedAccountHeader)
 				w.WriteHeader(204)
 				return
 			}

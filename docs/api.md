@@ -5,12 +5,15 @@
 ## 认证与请求保护
 
 - 所有 POST：`Content-Type: application/json`、`X-Daily-Wins: 1`，参数在 JSON body，不允许 POST query 参数。body 最大 64 KiB，拒绝未知字段及非法 JSON 类型。
+- `GET /v1/public/auth/registrationStatus` 返回 `data.enabled`。`REGISTRATION_ENABLED` 默认关闭。
+- `POST /v1/public/auth/register` 接收 `username` 和 `password`。用户名去首尾空白后须为 1–64 字，密码至少 6 个字符且最多 72 字节，以 bcrypt 保存。成功返回 `data.account={id,username}`，随后走登录接口。关闭时返回 403，重名返回 409。注册单独按 TCP 来源地址限流，每 15 分钟最多 5 次（含成功），超限返回 429。同一反向代理后的访客共用该来源的注册额度。
 - 浏览器登录：`POST /v1/public/auth/login`，`{"username":"你的账号","password":"你的密码"}`。返回 account、expiresAt；token 为空字符串。凭证写入 `daily_wins_session` Cookie：HttpOnly、SameSite=Lax、Path=/，生产 Secure。
 - App 登录：同一路由，显式增加 `"bearer":true`，返回非空 token；后续使用 `Authorization: Bearer <token>`。App 应使用系统安全凭证存储。
 - JWT HS256 + 随机会话标识，数据库保存会话标识的 SHA-256。每次请求同时校验 JWT 与数据库会话。默认绝对有效期 168 小时，不自动续期；AUTH_TTL_HOURS 可配 1–720。
 - `GET /v1/user/auth/me`：返回 `data.account={id,username}`；缺少、过期或已撤销凭证返回 401。
 - `POST /v1/user/auth/logout`，body `{}`：撤销当前会话并清 Cookie。其他设备会话不受影响；已撤销凭证再次访问返回 401。并发中已通过认证的请求可能已在执行，前端会先等待保存完成再退出。
-- 不开放注册；模板 `/v1/users/*` 未注册，gRPC 不注册业务接口。
+- 模板 `/v1/users/*` 未注册，gRPC 不注册业务接口。
+- 浏览器对任务读取、写入和退出发送 `X-Daily-Wins-Account`，值为登录响应中的账号 ID。后端发现 Cookie 当前属于另一账号时返回 401。此头仅用于核对账号，会话凭证仍是身份来源，已有客户端可以省略。
 - 登录按实际 TCP 来源地址限制：15 分钟窗口最多 5 次尝试，成功清零；第 6 次返回 429。接口总限流每来源每分钟 300 次。V1 为单实例内存限流，重启重置；反向代理后的访客共用代理来源，不信任任意 X-Forwarded-For。多实例或公网入口应在可信网关按真实客户端追加限流。
 - 默认同源。跨域来源只接受 ALLOWED_ORIGINS 中的完整来源，不接受通配符；未知来源返回 403。HTTPS 在代理终止时，将实际站点来源加入该列表。
 

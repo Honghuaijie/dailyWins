@@ -80,7 +80,26 @@ func (s *Store) SaveOperation(_ context.Context, u int32, id string, op *biz.Tas
 	s.Operations[opKey(u, id)] = op
 	return nil
 }
+func (s *Store) CreateAccount(_ context.Context, username, hash string) (*biz.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var maxID int32 = 1
+	for id, account := range s.Accounts {
+		if account.Username == username {
+			return nil, e.EWithMessage(e.ErrDuplicate, "用户名已被使用")
+		}
+		if id > maxID {
+			maxID = id
+		}
+	}
+	account := &biz.Account{ID: maxID + 1, Username: username, PasswordHash: hash}
+	s.Accounts[account.ID] = account
+	return account, nil
+}
+
 func (s *Store) FindAccount(_ context.Context, name string) (*biz.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, a := range s.Accounts {
 		if a.Username == name {
 			return a, nil
@@ -89,6 +108,8 @@ func (s *Store) FindAccount(_ context.Context, name string) (*biz.Account, error
 	return nil, nil
 }
 func (s *Store) GetAccount(_ context.Context, u int32) (*biz.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.Accounts[u], nil
 }
 func (s *Store) CreateSession(_ context.Context, v *biz.Session) error {

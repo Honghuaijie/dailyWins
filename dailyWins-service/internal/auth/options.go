@@ -10,10 +10,11 @@ import (
 )
 
 type Options struct {
-	Secret  string
-	TTL     time.Duration
-	Secure  bool
-	Origins []string
+	Secret              string
+	TTL                 time.Duration
+	Secure              bool
+	Origins             []string
+	RegistrationEnabled bool
 }
 
 func NewOptions() (*Options, error) {
@@ -49,5 +50,13 @@ func NewOptions() (*Options, error) {
 		}
 		origins = append(origins, o)
 	}
-	return &Options{Secret: secret, TTL: ttl, Secure: secure, Origins: origins}, nil
+	registrationEnabled := false
+	if raw := os.Getenv("REGISTRATION_ENABLED"); raw != "" {
+		var err error
+		registrationEnabled, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("REGISTRATION_ENABLED 必须为 true 或 false")
+		}
+	}
+	return &Options{Secret: secret, TTL: ttl, Secure: secure, Origins: origins, RegistrationEnabled: registrationEnabled}, nil
 }

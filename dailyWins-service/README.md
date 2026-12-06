@@ -1,6 +1,6 @@
 # 项目说明
 
-Daily Wins V1 已实现固定账号登录、可撤销会话和任务 API。完整交付文档位于上级 `docs/`：
+Daily Wins 已实现账号登录、可选的公开注册、可撤销会话和任务 API。设置 `REGISTRATION_ENABLED=true` 开放注册。完整交付文档位于上级 `docs/`：
 
 - `docs/local-development.md`：数据库、环境变量、账号初始化、前后端启动。
 - `docs/api.md`：接口契约与认证、幂等、并发规则。

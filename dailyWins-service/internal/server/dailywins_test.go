@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,13 +21,22 @@ import (
 
 func newDailyServer(t *testing.T) (*httptest.Server, *testutil.Store) {
 	t.Helper()
+	return newDailyServerWithRegistration(t, false, "")
+}
+
+func newDailyServerWithRegistration(t *testing.T, enabled bool, browserOrigin string) (*httptest.Server, *testutil.Store) {
+	t.Helper()
 	store := testutil.NewStore()
 	hash, err := auth.HashPassword("test-password-long")
 	if err != nil {
 		t.Fatal(err)
 	}
 	store.Accounts[1] = &biz.Account{ID: 1, Username: "owner", PasswordHash: hash}
-	options := &auth.Options{Secret: strings.Repeat("s", 32), TTL: time.Hour, Origins: []string{"http://allowed.example"}}
+	origins := []string{"http://allowed.example"}
+	if browserOrigin != "" {
+		origins = append(origins, browserOrigin)
+	}
+	options := &auth.Options{Secret: strings.Repeat("s", 32), TTL: time.Hour, Origins: origins, RegistrationEnabled: enabled}
 	accounts, err := biz.NewAccountUsecase(store, options)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +71,91 @@ func call(t *testing.T, url, method string, body interface{}, cookie *http.Cooki
 	result := map[string]interface{}{}
 	json.NewDecoder(resp.Body).Decode(&result)
 	return resp.StatusCode, result, resp.Cookies()
+}
+
+func TestRegistrationDisabledByDefault(t *testing.T) {
+	ts, _ := newDailyServer(t)
+	status, result, _ := call(t, ts.URL+"/v1/public/auth/registrationStatus", "GET", nil, nil, "", "", false)
+	if status != http.StatusOK || result["data"].(map[string]interface{})["enabled"] != false {
+		t.Fatalf("registration should be disabled by default: %d %v", status, result)
+	}
+	status, _, _ = call(t, ts.URL+"/v1/public/auth/register", "POST", map[string]string{"username": "visitor", "password": "a-visitor-password"}, nil, "", "", true)
+	if status != http.StatusForbidden {
+		t.Fatalf("disabled registration accepted a request: %d", status)
+	}
+}
+
+func TestPublicRegistration(t *testing.T) {
+	ts, store := newDailyServerWithRegistration(t, true, "")
+	status, result, _ := call(t, ts.URL+"/v1/public/auth/registrationStatus", "GET", nil, nil, "", "", false)
+	if status != http.StatusOK || result["data"].(map[string]interface{})["enabled"] != true {
+		t.Fatalf("registration flag unavailable: %d %v", status, result)
+	}
+	regURL := ts.URL + "/v1/public/auth/register"
+	password := "a-visitor-password"
+	for _, invalid := range []map[string]string{
+		{"username": " ", "password": password},
+		{"username": "visitor", "password": strings.Repeat("长", 25)},
+	} {
+		if status, _, _ := call(t, regURL, "POST", invalid, nil, "", "", true); status != http.StatusBadRequest {
+			t.Fatalf("invalid registration: want 400, got %d", status)
+		}
+	}
+	status, result, cookies := call(t, regURL, "POST", map[string]string{"username": " visitor ", "password": password}, nil, "", "", true)
+	if status != http.StatusOK || len(cookies) != 0 {
+		t.Fatalf("registration should create an account without signing in: %d %v", status, result)
+	}
+	account, err := store.FindAccount(context.Background(), "visitor")
+	if err != nil || account == nil || account.ID == 1 || !auth.CheckPassword(account.PasswordHash, password) {
+		t.Fatalf("new account or bcrypt hash missing: %v", err)
+	}
+	status, _, _ = call(t, regURL, "POST", map[string]string{"username": "visitor", "password": "another-password"}, nil, "", "", true)
+	if status != http.StatusConflict {
+		t.Fatalf("duplicate registration: want 409, got %d", status)
+	}
+	for _, code := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		status, _, _ = call(t, regURL, "POST", map[string]string{"username": "another-visitor", "password": password}, nil, "", "", true)
+		if status != code {
+			t.Fatalf("registration limit: want %d, got %d", code, status)
+		}
+	}
+	status, _, cookies = call(t, ts.URL+"/v1/public/auth/login", "POST", map[string]string{"username": "visitor", "password": password}, nil, "", "", true)
+	if status != http.StatusOK || len(cookies) != 1 {
+		t.Fatalf("new account could not log in: %d", status)
+	}
+}
+
+func TestBrowserAccountMismatchRejectsTasks(t *testing.T) {
+	ts, _ := newDailyServer(t)
+	_, _, cookies := call(t, ts.URL+"/v1/public/auth/login", "POST", map[string]string{"username": "owner", "password": "test-password-long"}, nil, "", "", true)
+	for _, action := range []string{"list?from=2026-10-01&to=2026-10-31", "create"} {
+		method := "GET"
+		var body io.Reader
+		if action == "create" {
+			method = "POST"
+			payload, err := json.Marshal(map[string]string{"id": uuid.NewString(), "requestId": uuid.NewString(), "name": "other account's draft", "date": "2026-10-10"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequest(method, ts.URL+"/v1/user/tasks/"+action, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Daily-Wins", "1")
+		req.Header.Set("X-Daily-Wins-Account", "2")
+		req.AddCookie(cookies[0])
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s with another account's cookie: want 401, got %d", action, resp.StatusCode)
+		}
+	}
 }
 func TestDailyHTTPAuthenticationAndSecurity(t *testing.T) {
 	ts, _ := newDailyServer(t)
